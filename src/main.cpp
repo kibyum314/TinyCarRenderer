@@ -109,39 +109,186 @@ void putPixel(uint32_t* v, const int& w, const int& h,const int& x, const int& y
 
 }
 
+bool insideScreen(const vec& p, int w, int h){
+
+    int x = round(p.x);
+    int y = round(p.y);
+
+    return (0 <= x && x < w && 0 <= y && y < h);
+}
+
+bool clipLine(vec& a, vec& b, int w, int h){
+
+    if((insideScreen(a, w, h)) && (insideScreen(b, w, h))){
+
+        return true;
+
+    }
+
+    if(a.x == b.x && (a.x < 0 || a.x >= w)){
+
+        return false;
+
+    }
+
+    if(a.x == b.x && a.y >= h && (b.y < h && b.y >= 0)){
+
+        a.y = h -1;
+        return true;
+
+    }
+
+    if(a.x == b.x && a.y < 0 && b.y >= h){
+
+        a.y = 0;
+        b.y = h - 1;
+
+        return true;
+
+    }
+
+    if(a.x == b.x && b.y < 0 && a.y >= h){
+
+    b.y = 0;
+    a.y = h - 1;
+    return true;
+
+    }
+
+    if(a.x == b.x && a.y < 0 && (b.y < h && b.y >= 0)){
+
+        a.y = 0;
+        return true;
+
+    }
+
+    if(a.x == b.x && b.y >= h && (a.y < h && a.y >= 0)){
+
+        b.y = h -1;
+        return true;
+
+    }
+    
+    if(a.x == b.x && b.y < 0 && (a.y < h && a.y >= 0)){
+
+        b.y = 0;
+        return true;
+
+    }
+
+    if(a.y == b.y && (a.y < 0 || a.y >= h)){
+
+        return false;
+
+    }
+
+    if(a.y == b.y && a.x < 0 && b.x >= w){
+
+    a.x = 0;
+    b.x = w - 1;
+    return true;
+
+    }
+
+    if(a.y == b.y && a.x >= w && b.x < 0){
+
+        b.x = 0;
+        a.x = w - 1;
+        return true;
+
+    }
+
+    if((insideScreen(a, w, h)) && !(insideScreen(b, w, h))){
+
+        float m = (b.y - a.y) / (b.x - a.x);
+        float yint = a.y - m * a.x;
+
+        if(b.x < 0) {b.x = 0; b.y = yint;}
+        if(b.x >= w) {b.x = w - 1; b.y = m * (w - 1) + yint;}
+        if(b.y < 0) {b.x = -yint / m; b.y = 0;}
+        if(b.y >= h) {b.x = ((h-1) - yint) / m; b.y = h - 1;}
+
+        return true;
+    }
+    
+    if(!(insideScreen(a, w, h)) && (insideScreen(b, w, h))){
+
+        float m = (b.y - a.y) / (b.x - a.x);
+        float yint = a.y - m * a.x;
+
+        if(a.x < 0) {a.x = 0; a.y = yint; }
+        if(a.x >= w) {a.x = w - 1; a.y = m * (w - 1) + yint;}
+        if(a.y < 0) {a.x = -yint / m; a.y = 0;}
+        if(a.y >= h) {a.x = ((h-1) - yint) / m; a.y = h - 1;}
+
+        return true;
+
+    
+    }
+
+    if(!(insideScreen(a, w, h)) && !(insideScreen(b, w, h))){
+
+        if(a.x < 0 && b.x < 0) return false;      
+        if(a.x >= w && b.x >= w) return false;    
+        if(a.y < 0 && b.y < 0) return false;      
+        if(a.y >= h && b.y >= h) return false;    
+
+        float m = (b.y - a.y) / (b.x - a.x);
+        float yint = a.y - m * a.x;
+
+        if(a.x < 0) {a.x = 0; a.y = yint; }
+        if(a.x >= w) {a.x = w - 1; a.y = m * (w - 1) + yint;}
+        if(a.y < 0) {a.x = -yint / m; a.y = 0;}
+        if(a.y >= h) {a.x = ((h-1) - yint) / m; a.y = h - 1;}
+        if(b.x < 0) {b.x = 0; b.y = yint;}
+        if(b.x >= w) {b.x = w - 1; b.y = m * (w - 1) + yint;}
+        if(b.y < 0) {b.x = -yint / m; b.y = 0;}
+        if(b.y >= h) {b.x = ((h-1) - yint) / m; b.y = h - 1;}
+
+        return true;
+    
+    }
+
+        return false;
+    
+}
+
 void drawLine(uint32_t* v, const int& w, const int& h,const vec& a, const vec& b, const uint32_t& color){
-
-    if(!(a == b)){
-        vec d = b - a;
-     
-        float s = max(abs(d.x), abs(d.y));
-
-        vec step = d / s;
-
-        vec c = a;
+    
+    vec aClip = a;
+    vec bClip = b;
+    if(clipLine(aClip, bClip, w, h)){
+        if(!(aClip == bClip)){
+            vec d = bClip - aClip;
         
+            float s = max(abs(d.x), abs(d.y));
 
-        for(int i =0; i <= s; ++i){
+            vec step = d / s;
 
-            putPixel(
+            vec c = aClip;
+            
+            for(int i =0; i <= s; ++i){
+                    putPixel(
 
-                v,
-                w,
-                h,
-                round(c.x),
-                round(c.y),
-                color
+                        v,
+                        w,
+                        h,
+                        round(c.x),
+                        round(c.y),
+                        color
 
-            );
+                    );
+                }
+                c += step;
 
-            c += step;
-
+            }
+        else{
+            putPixel(v, w, h, round(aClip.x), round(aClip.y), color);
         }
     }
     else{
-        putPixel(v, w, h, round(a.x), round(a.y), color);
+        cout << "Line clipped out" << endl;
     }
-    
 }
 
 float edge(const vec& a, const vec& b, const vec& p){
@@ -240,6 +387,30 @@ void fillTriangle(uint32_t* v, int w,int h, const vec& a, const vec& b, const ve
     delete[] arr;
 }
 
+vec rotate(const vec& p, const float& angle) {
+
+    constexpr float PI = 3.14159265358979323846f;
+
+    float radians = angle * PI / 180.0f;
+
+    vec v;
+
+    v.x = p.x * cos(radians) - p.y * sin(radians);
+    v.y = p.x * sin(radians) + p.y * cos(radians);
+
+    return v;
+}
+
+vec rotateAround(const vec& p, const vec& pivot, const float& angle){
+
+    vec v = p - pivot;
+    vec v_f = rotate(v, angle);
+    v_f += pivot;
+    return v_f;
+    
+
+}
+
 void clearBuffer(uint32_t* v,const int& w,const int& h, uint32_t color){
 
     if(v){
@@ -310,15 +481,17 @@ int main(int argc, char *argv[]){
                             }
 
                         }
-                        fillTriangle(
-    frameBuffer.data(),
-    width,
-    height,
-    vec{-100.0f, 100.0f},
-    vec{300.0f, 500.0f},
-    vec{700.0f, 200.0f},
-    0xFF0000FF
-);
+                        vec A = {400.0f, 100.0f};
+                        vec B = {150.0f, 500.0f};
+                        vec C = {650.0f, 500.0f};
+                        vec pvt = {(400.0f + 150.0f + 650.0f)/3.0f, (100.0f +500.0f + 500.0f)/3.0f };
+                        vec A_r = rotateAround(A, pvt, 45);
+                        vec B_r = rotateAround(B, pvt, 45);
+                        vec C_r = rotateAround(C, pvt, 45);
+                        drawLine(frameBuffer.data(), width, height, A_r , B_r, 0xFF0000F);
+                        drawLine(frameBuffer.data(), width, height, B_r, C_r, 0xFF0000FF);
+                        drawLine(frameBuffer.data(), width, height, C_r, A_r , 0xFF0000FF);
+                        fillTriangle(frameBuffer.data(),width,height, A_r , B_r, C_r, 0xFF0000FF);
                         SDL_UpdateTexture(
                         texture,
                         nullptr,
@@ -342,7 +515,6 @@ int main(int argc, char *argv[]){
     
     
     SDL_Quit();
-     
 
 return 0;
 
