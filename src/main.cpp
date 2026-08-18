@@ -98,6 +98,86 @@ struct vec
     }
 };
 
+struct vec3{
+
+    float x;
+    float y;
+    float z;
+
+    vec3 operator+(const vec3& other) const{
+        return{x + other.x, y + other.y, z + other.z};
+    };
+    vec3 operator-(const vec3& other) const{
+        return{x - other.x, y - other.y, z - other.z};
+    };
+    vec3 operator*(float s) const{
+        return{s * x, s * y, s * z};
+    };
+    vec3 operator/(float s) const{
+        return{x / s, y / s , z / s};
+    };
+    vec3& operator+=(const vec3& other){
+        x +=  other.x;
+        y += other.y;
+        z += other.z;
+        return *this;
+    };
+    vec3& operator-=(const vec3& other){
+        x -=  other.x;
+        y -= other.y;
+        z -= other.z;
+        return *this;
+    };
+    vec3& operator*=(float s){
+        x *= s;
+        y *= s;
+        z *= s;
+        return *this;
+    }
+    bool operator==(const vec3& other) const{
+        return(x ==  other.x && y == other.y &&z == other.z);
+    };
+
+    float magnitude() const{
+        return sqrt(pow(x, 2) + pow(y, 2) + pow(z ,2));
+    }
+
+    vec3 normalized() const{
+        float m = magnitude();
+
+        if(m != 0){
+            return *this / m;
+        }
+
+        return {0, 0, 0};
+    }
+
+    float dot(const vec3& other) const{
+        return {x * other.x + y * other.y + z * other.z};
+    }
+
+    vec3 cross(const vec3& other) const{
+        return {
+            y * other.z - z * other.y,
+            z * other.x - x * other.z,
+            x * other.y - y * other.x
+            };
+        };   
+};
+
+struct triangle3D{
+    vec3 a;
+    vec3 b;
+    vec3 c;
+};
+
+struct mesh{
+
+    vector<triangle3D> triangles;
+    vector<vec3> vertices;
+    
+};
+
 void putPixel(uint32_t* v, const int& w, const int& h,const int& x, const int& y, const uint32_t& color){
 
     if(x >= 0 && y>= 0 && x < w && y < h){
@@ -423,6 +503,33 @@ void clearBuffer(uint32_t* v,const int& w,const int& h, uint32_t color){
 
 }
 
+vec project(const vec3& p){
+    if(p.z != 0){
+        float x = p.x / p.z;
+        float y = p.y / p.z;
+        vec v = {x * 200 + 400, 300 - (y * 200)};
+        return v;
+    }
+
+    return {0, 0};
+}
+
+vec3 rotateY(const vec3& p, float angle){
+
+    constexpr float PI = 3.14159265358979323846f;
+    float radians = angle * PI / 180.0f;
+    
+    vec3 pY = {p.x * cos(radians) + p.z * sin(radians), p.y, -p.x * sin(radians) + p.z * cos(radians)};
+    return pY;
+
+}
+
+vec3 rotateYAround(const vec3& p, const vec3& pivot, float angle){
+    vec3 local = p - pivot;
+    vec3 rotated = rotateY(local, angle);
+    return rotated + pivot;
+}
+
 int main(int argc, char *argv[]){
 
     if (SDL_Init(SDL_INIT_VIDEO)){
@@ -461,8 +568,43 @@ int main(int argc, char *argv[]){
                 );
 
                 if(texture){
+                    
+                    mesh cube;
+
+                    vec3 a{-1, -1, -1};
+                    vec3 b{ 1, -1, -1};
+                    vec3 c{ 1,  1, -1};
+                    vec3 d{-1,  1, -1};
+                    vec3 e{-1, -1,  1};
+                    vec3 f{ 1, -1,  1};
+                    vec3 g{ 1,  1,  1};
+                    vec3 h{-1,  1,  1};
+
+                    cube.vertices = {a, b, c, d, e, f, g, h};
+
+                    cube.triangles = {
+
+                        {a, d, c},
+                        {a, c, b},
+                        {a, e, h},
+                        {a, h, d},
+                        {a, b, f},
+                        {a, f, e},
+
+                        {g, c, d},
+                        {g, d, h},
+                        {g, f, b},
+                        {g, b, c},
+                        {g, h, e},
+                        {g, e, f}
+                    
+                    };
+
+                    float angle = 0.0f;
 
                     while(!stop){
+
+                        fill(frameBuffer.begin(), frameBuffer.end(), 0x000000FF);
 
                         SDL_Event event;
 
@@ -481,17 +623,36 @@ int main(int argc, char *argv[]){
                             }
 
                         }
-                        vec A = {400.0f, 100.0f};
-                        vec B = {150.0f, 500.0f};
-                        vec C = {650.0f, 500.0f};
-                        vec pvt = {(400.0f + 150.0f + 650.0f)/3.0f, (100.0f +500.0f + 500.0f)/3.0f };
-                        vec A_r = rotateAround(A, pvt, 45);
-                        vec B_r = rotateAround(B, pvt, 45);
-                        vec C_r = rotateAround(C, pvt, 45);
-                        drawLine(frameBuffer.data(), width, height, A_r , B_r, 0xFF0000F);
-                        drawLine(frameBuffer.data(), width, height, B_r, C_r, 0xFF0000FF);
-                        drawLine(frameBuffer.data(), width, height, C_r, A_r , 0xFF0000FF);
-                        fillTriangle(frameBuffer.data(),width,height, A_r , B_r, C_r, 0xFF0000FF);
+                        
+                        for(const triangle3D& tri: cube.triangles){
+
+                            vec3 Ar= rotateY(tri.a, angle);
+                            vec3 Br = rotateY(tri.b, angle);
+                            vec3 Cr = rotateY(tri.c, angle);
+
+                            Ar.z += 4.0f;
+Br.z += 4.0f;
+Cr.z += 4.0f;
+
+                            vec A = project(Ar);
+                            vec B = project(Br);
+                            vec C =  project(Cr);
+
+                            drawLine(frameBuffer.data(), width, height, A, B, 0xFF0000FF);
+                            drawLine(frameBuffer.data(), width, height, B, C, 0xFF0000FF);
+                            drawLine(frameBuffer.data(), width, height, C, A, 0xFF0000FF);
+
+                            fillTriangle(
+                                frameBuffer.data(),
+                                width,
+                                height,
+                                A,
+                                B,
+                                C,
+                                0xFF0000FF
+                            );
+                        }
+                        
                         SDL_UpdateTexture(
                         texture,
                         nullptr,
@@ -500,7 +661,7 @@ int main(int argc, char *argv[]){
                         );
                         SDL_RenderTexture(renderer, texture, nullptr, nullptr);
                         SDL_RenderPresent(renderer);
-
+                        angle += 0.5f;
                     }
                     SDL_DestroyTexture(texture);
                 }
@@ -512,9 +673,14 @@ int main(int argc, char *argv[]){
         cout << SDL_GetError() << endl;
         }
     }
+
     
     
     SDL_Quit();
+
+
+    //test in main w/o SDL
+    
 
 return 0;
 
