@@ -7,6 +7,7 @@
 #include <vector>
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <limits>
 using namespace std;
 
 // -----------------------------------------------------------------------------
@@ -545,7 +546,7 @@ float *minMax(const int& w, const int& h, const vec& a, const vec& b, const vec&
 
 }
 
-void fillTriangle(uint32_t* v, int w,int h, const vec& a, const vec& b, const vec& c, uint32_t color){
+void fillTriangle(uint32_t* v,float* depthBuffer, int w,int h, const vec& a, const vec& b, const vec& c, uint32_t color, const float& aD, const float& bD, const float& cD){
 
     float* arr = minMax(w, h, a, b, c);
 
@@ -553,6 +554,9 @@ void fillTriangle(uint32_t* v, int w,int h, const vec& a, const vec& b, const ve
     int xMax = static_cast<int>(arr[2]);
     int yMin = static_cast<int>(arr[1]);
     int yMax = static_cast<int>(arr[3]);
+
+    float val[4];
+
 
     for(int y = yMin; y <= yMax; ++y){
         for(int x = xMin; x <= xMax; ++x){
@@ -562,13 +566,43 @@ void fillTriangle(uint32_t* v, int w,int h, const vec& a, const vec& b, const ve
                 static_cast<float>(y)
             };
 
-            if(insideTriangle(a, b, c, veccy)){
+            vec ap = veccy - a;
+            vec ab = b - a;
+
+            vec bp = veccy - b;
+            vec bc = c - b;
+
+            vec cp = veccy - c;
+            vec ca = a - c;
+
+            vec abFull = b - a;
+            vec acFull = c - a;
+
+            val[0] = abs(ap.x * ab.y - ap.y * ab.x) / 2.0f;
+            val[1] = abs(bp.x * bc.y - bp.y * bc.x) / 2.0f;
+            val[2] = abs(cp.x * ca.y - cp.y * ca.x) / 2.0f;
+            val[3] = abs(abFull.x * acFull.y - abFull.y * acFull.x) / 2.0f;
+
+        
+
+            val[0] = val[0] /val[3];
+            val[1] =  val[1] / val[3];
+            val[2] = val[2] / val[3];
+
+            float depth = val[1] * aD + val[2] * bD + val[0] * cD;
+
+            int index = x + y * w;
+
+
+            if(insideTriangle(a, b, c, veccy) && depth < depthBuffer[index]){
+                 depthBuffer[index] = depth;
                 putPixel(v, w, h, x, y, color);
             }
         }
     }
 
     delete[] arr;
+
 }
 
 // -----------------------------------------------------------------------------
@@ -735,6 +769,7 @@ int main(int argc, char *argv[]){
         int height = 600;
 
         vector<uint32_t> frameBuffer(width * height);
+        vector<float> depthBuffer(width * height);
 
         int x = 400;
         int y = 300;
@@ -797,6 +832,7 @@ int main(int argc, char *argv[]){
                     while(!stop){
 
                         fill(frameBuffer.begin(), frameBuffer.end(), 0x000000FF);
+                        fill(depthBuffer.begin(), depthBuffer.end(), numeric_limits<float>::infinity());
 
                         SDL_Event event;
 
@@ -910,12 +946,16 @@ int main(int argc, char *argv[]){
 
                                 fillTriangle(
                                 frameBuffer.data(),
+                                depthBuffer.data(),
                                 width,
                                 height,
                                 A,
                                 B,
                                 C,
-                                0xFF0000FF
+                                0xFF0000FF,
+                                Ap.z,
+                                Bp.z,
+                                Cp.z
                                 );
                             }
             
