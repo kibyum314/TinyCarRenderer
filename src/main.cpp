@@ -1,9 +1,17 @@
+// TinyCarRenderer
+// Educational CPU software renderer built incrementally to study the 3D graphics pipeline.
+// Current scope: framebuffer drawing, clipping, rasterization, 3D transforms, and matrix math.
+
 #include <iostream>
 #include <cmath>
 #include <vector>
 #include <SDL3/SDL.h>
 #include <algorithm>
 using namespace std;
+
+// -----------------------------------------------------------------------------
+// Math types
+// -----------------------------------------------------------------------------
 
 struct vec
 {
@@ -24,8 +32,6 @@ struct vec
         return {x / s, y / s};
     };
 
-
-
     vec operator+=(const vec& other)
     {
         x += other.x;
@@ -38,14 +44,12 @@ struct vec
         y -= other.y;
         return *this;
     };
-   vec& operator*=(const vec& other)
+    vec& operator*=(const vec& other)
     {
         x *= other.x;
         y *= other.y;
         return *this;
     }
-
-
 
     vec& operator/=(const vec& other)
     {
@@ -53,7 +57,7 @@ struct vec
         y /= other.y;
         return *this;
     }
-        vec& operator+=(float s)
+    vec& operator+=(float s)
     {
         x += s;
         y += s;
@@ -77,8 +81,6 @@ struct vec
         y /= s;
         return *this;
     }
-
-
 
     float magnitude() const
     {
@@ -161,9 +163,13 @@ struct vec3{
             y * other.z - z * other.y,
             z * other.x - x * other.z,
             x * other.y - y * other.x
-            };
-        };   
+        };
+    };
 };
+
+// -----------------------------------------------------------------------------
+// Geometry and mesh types
+// -----------------------------------------------------------------------------
 
 struct triangle3D{
     vec3 a;
@@ -175,8 +181,106 @@ struct mesh{
 
     vector<triangle3D> triangles;
     vector<vec3> vertices;
-    
+
 };
+
+// -----------------------------------------------------------------------------
+// Matrix types and matrix operations
+// -----------------------------------------------------------------------------
+
+struct mat3{
+    float m[3][3];
+
+    vec3 multiply(const vec3& v) const{
+
+        return {
+            m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
+            m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+            m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z
+        };
+
+    }
+
+    mat3 multiply(const mat3& other) const{
+
+        mat3 mult{};
+
+        for(int i = 0; i < 3; i++){
+            for(int j = 0; j < 3; ++j){
+                for(int k = 0; k < 3; ++k){
+                    mult.m[i][j] += m[i][k] * other.m[k][j];
+                }
+            }
+        }
+
+        return mult;
+    }
+
+};
+
+struct vec4{
+
+    float x;
+    float y;
+    float z;
+    float w;
+
+};
+
+struct mat4{
+
+    float m[4][4];
+
+    vec4 multiply(const vec4& v) const{
+
+        vec4 V{};
+
+        V.x = m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z + m[0][3] * v.w;
+        V.y = m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z + m[1][3] * v.w;
+        V.z = m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z + m[2][3] * v.w;
+        V.w = m[3][0] * v.x + m[3][1] * v.y + m[3][2] * v.z + m[3][3] * v.w;
+
+        return V;
+    }
+
+    mat4 multiply(const mat4& other) const{
+
+        mat4 mult{};
+
+        for(int i = 0; i < 4; ++i){
+            for(int j = 0; j < 4; ++j){
+                    for(int k = 0; k < 4; ++k){
+                        mult.m[i][j] += m[i][k] * other.m[k][j];
+                }
+            }
+        }
+
+        return mult;
+
+    }
+};
+
+// Builds a homogeneous 4x4 translation matrix.
+
+mat4 translation(float tx, float ty, float tz){
+
+    mat4 T{};
+
+    T.m[0][0] = 1;
+    T.m[1][1] = 1;
+    T.m[2][2] = 1;
+    T.m[3][3] = 1;
+
+    T.m[0][3] = tx;
+    T.m[1][3] = ty;
+    T.m[2][3] = tz;
+
+    return T;
+}
+
+// -----------------------------------------------------------------------------
+// Framebuffer and clipping utilities
+// -----------------------------------------------------------------------------
 
 void putPixel(uint32_t* v, const int& w, const int& h,const int& x, const int& y, const uint32_t& color){
 
@@ -229,9 +333,9 @@ bool clipLine(vec& a, vec& b, int w, int h){
 
     if(a.x == b.x && b.y < 0 && a.y >= h){
 
-    b.y = 0;
-    a.y = h - 1;
-    return true;
+        b.y = 0;
+        a.y = h - 1;
+        return true;
 
     }
 
@@ -248,7 +352,7 @@ bool clipLine(vec& a, vec& b, int w, int h){
         return true;
 
     }
-    
+
     if(a.x == b.x && b.y < 0 && (a.y < h && a.y >= 0)){
 
         b.y = 0;
@@ -264,9 +368,9 @@ bool clipLine(vec& a, vec& b, int w, int h){
 
     if(a.y == b.y && a.x < 0 && b.x >= w){
 
-    a.x = 0;
-    b.x = w - 1;
-    return true;
+        a.x = 0;
+        b.x = w - 1;
+        return true;
 
     }
 
@@ -290,7 +394,7 @@ bool clipLine(vec& a, vec& b, int w, int h){
 
         return true;
     }
-    
+
     if(!(insideScreen(a, w, h)) && (insideScreen(b, w, h))){
 
         float m = (b.y - a.y) / (b.x - a.x);
@@ -303,15 +407,14 @@ bool clipLine(vec& a, vec& b, int w, int h){
 
         return true;
 
-    
     }
 
     if(!(insideScreen(a, w, h)) && !(insideScreen(b, w, h))){
 
-        if(a.x < 0 && b.x < 0) return false;      
-        if(a.x >= w && b.x >= w) return false;    
-        if(a.y < 0 && b.y < 0) return false;      
-        if(a.y >= h && b.y >= h) return false;    
+        if(a.x < 0 && b.x < 0) return false;
+        if(a.x >= w && b.x >= w) return false;
+        if(a.y < 0 && b.y < 0) return false;
+        if(a.y >= h && b.y >= h) return false;
 
         float m = (b.y - a.y) / (b.x - a.x);
         float yint = a.y - m * a.x;
@@ -326,42 +429,42 @@ bool clipLine(vec& a, vec& b, int w, int h){
         if(b.y >= h) {b.x = ((h-1) - yint) / m; b.y = h - 1;}
 
         return true;
-    
+
     }
 
-        return false;
-    
+    return false;
+
 }
 
 void drawLine(uint32_t* v, const int& w, const int& h,const vec& a, const vec& b, const uint32_t& color){
-    
+
     vec aClip = a;
     vec bClip = b;
     if(clipLine(aClip, bClip, w, h)){
         if(!(aClip == bClip)){
             vec d = bClip - aClip;
-        
+
             float s = max(abs(d.x), abs(d.y));
 
             vec step = d / s;
 
             vec c = aClip;
-            
-            for(int i =0; i <= s; ++i){
-                    putPixel(
 
-                        v,
-                        w,
-                        h,
-                        round(c.x),
-                        round(c.y),
-                        color
+            for(int i =0; i <= s; ++i){
+                putPixel(
+
+                    v,
+                    w,
+                    h,
+                    round(c.x),
+                    round(c.y),
+                    color
 
                     );
-                }
-                c += step;
-
             }
+            c += step;
+
+        }
         else{
             putPixel(v, w, h, round(aClip.x), round(aClip.y), color);
         }
@@ -371,8 +474,12 @@ void drawLine(uint32_t* v, const int& w, const int& h,const vec& a, const vec& b
     }
 }
 
+// -----------------------------------------------------------------------------
+// Triangle rasterization
+// -----------------------------------------------------------------------------
+
 float edge(const vec& a, const vec& b, const vec& p){
-        
+
     vec ap = p - a;
     vec ab = b - a;
 
@@ -389,7 +496,6 @@ bool insideTriangle(const vec& a, const vec& b, const vec& c, const vec& p){
     bool hasNeg = (A < 0) || (B < 0) || (C < 0);
     bool hasPos = (A > 0) || (B > 0) || (C > 0);
     return !(hasNeg && hasPos);
-       
 
 }
 
@@ -436,9 +542,7 @@ float *minMax(const int& w, const int& h, const vec& a, const vec& b, const vec&
     float *minMax = new float[4]{minX, minY, maxX, maxY};
 
     return minMax;
-   
 
-    
 }
 
 void fillTriangle(uint32_t* v, int w,int h, const vec& a, const vec& b, const vec& c, uint32_t color){
@@ -467,6 +571,10 @@ void fillTriangle(uint32_t* v, int w,int h, const vec& a, const vec& b, const ve
     delete[] arr;
 }
 
+// -----------------------------------------------------------------------------
+// Transformation helpers
+// -----------------------------------------------------------------------------
+
 vec rotate(const vec& p, const float& angle) {
 
     constexpr float PI = 3.14159265358979323846f;
@@ -487,7 +595,6 @@ vec rotateAround(const vec& p, const vec& pivot, const float& angle){
     vec v_f = rotate(v, angle);
     v_f += pivot;
     return v_f;
-    
 
 }
 
@@ -502,6 +609,8 @@ void clearBuffer(uint32_t* v,const int& w,const int& h, uint32_t color){
     }
 
 }
+
+// Projects a 3D point into the current 2D screen-space representation.
 
 vec project(const vec3& p){
     if(p.z != 0){
@@ -518,7 +627,7 @@ vec3 rotateY(const vec3& p, float angle){
 
     constexpr float PI = 3.14159265358979323846f;
     float radians = angle * PI / 180.0f;
-    
+
     vec3 pY = {p.x * cos(radians) + p.z * sin(radians), p.y, -p.x * sin(radians) + p.z * cos(radians)};
     return pY;
 
@@ -530,19 +639,102 @@ vec3 rotateYAround(const vec3& p, const vec3& pivot, float angle){
     return rotated + pivot;
 }
 
+mat3 rotationY(float angle){
+
+    constexpr float PI = 3.14159265358979323846f;
+    float radians = angle * PI / 180.0f;
+
+    return {
+        {
+            {cos(radians),0,sin(radians)},
+            {0,1,0},
+            {-sin(radians),0,cos(radians)}
+        }
+    };
+
+}
+
+mat3 rotationX(float angle){
+
+    constexpr float PI = 3.14159265358979323846f;
+    float radians = angle * PI / 180.0f;
+
+    return {
+        {
+            {1,0,0},
+            {0,cos(radians),-sin(radians)},
+            {0,sin(radians),cos(radians)}
+        }
+    };
+
+}
+
+mat4 rotationY4(float angle){
+
+    constexpr float PI = 3.14159265358979323846f;
+    float radians = angle * PI / 180.0f;
+
+    return {
+        {   
+            {cos(radians),0,sin(radians),0},
+            {0, 1, 0, 0},
+            {-sin(radians), 0, cos(radians), 0},
+            {0, 0, 0, 1}
+        }
+    };
+
+}
+
+mat4 rotationX4(float angle){
+
+    constexpr float PI = 3.14159265358979323846f;
+    float radians = angle * PI / 180.0f;
+
+    return {
+        {
+            {1,0,0,0},
+            {0,cos(radians),-sin(radians),0},
+            {0,sin(radians),cos(radians),0},
+            {0,0,0,1}
+        }
+    };
+
+}
+
+
+mat4 perspective(float fovDegrees, float aspect, float nearPlane, float farPlane){
+
+    mat4 P{};
+
+    constexpr float PI = 3.14159265358979323846f;
+    float radians = fovDegrees * PI / 180.0f;
+    
+    float f = 1.0f / tan (radians / 2.0f);
+
+    P.m[0][0] = f /aspect;
+    P.m[1][1] = f;
+
+    P.m[2][2] = farPlane / (farPlane - nearPlane);
+    P.m[2][3] = -(farPlane * nearPlane) / (farPlane - nearPlane);
+
+    P.m[3][2] = 1.0f;
+
+    return P;
+}
+// -----------------------------------------------------------------------------
+// Application entry point
+// -----------------------------------------------------------------------------
+
 int main(int argc, char *argv[]){
 
     if (SDL_Init(SDL_INIT_VIDEO)){
 
         SDL_Window *win = nullptr;
 
-
         int width = 800;
         int height = 600;
 
-
         vector<uint32_t> frameBuffer(width * height);
-
 
         int x = 400;
         int y = 300;
@@ -560,15 +752,15 @@ int main(int argc, char *argv[]){
             if(renderer){
 
                 SDL_Texture* texture = SDL_CreateTexture(
-                renderer,
-                SDL_PIXELFORMAT_RGBA8888,
-                SDL_TEXTUREACCESS_STREAMING,
-                width,
-                height
-                );
+                    renderer,
+                    SDL_PIXELFORMAT_RGBA8888,
+                    SDL_TEXTUREACCESS_STREAMING,
+                    width,
+                    height
+                    );
 
                 if(texture){
-                    
+
                     mesh cube;
 
                     vec3 a{-1, -1, -1};
@@ -597,7 +789,7 @@ int main(int argc, char *argv[]){
                         {g, b, c},
                         {g, h, e},
                         {g, e, f}
-                    
+
                     };
 
                     float angle = 0.0f;
@@ -613,36 +805,110 @@ int main(int argc, char *argv[]){
                             switch(event.type){
 
                                 case SDL_EVENT_QUIT:
+                                stop = true;
+                                break;
+                                case SDL_EVENT_KEY_DOWN:
+                                if(event.key.key == SDLK_ESCAPE){
                                     stop = true;
                                     break;
-                                case SDL_EVENT_KEY_DOWN:
-                                    if(event.key.key == SDLK_ESCAPE){
-                                        stop = true;
-                                        break;
-                                    }
+                                }
                             }
 
                         }
+
+                        mat4 rX = rotationX4(angle);
+                        mat4 rY = rotationY4(angle);
+                        mat4 T  = translation(0.0f, 0.0f, 4.0f);
+
+                        mat4 rotation = rY.multiply(rX);
+                        mat4 model = T.multiply(rotation);
+
+                        vec3 cameraPos{0.0f, 0.0f, 0.0f};
+
+                        float cameraYaw = 0.0f;
+                        float cameraPitch = 0.0f;
+
+                        mat4 viewTranslation = translation(
+                            -cameraPos.x,
+                            -cameraPos.y,
+                            -cameraPos.z
+                        );
+
+                        mat4 viewRotationY = rotationY4(-cameraYaw);
+                        mat4 viewRotationX = rotationX4(-cameraPitch);
+
+                        mat4 view = viewRotationX.multiply(viewRotationY).multiply(viewTranslation);
+                        
+                        mat4 projection = perspective(
+                            90.0f,
+                            static_cast<float>(width) / height,
+                            0.1f,
+                            100.0f
+                        );
                         
                         for(const triangle3D& tri: cube.triangles){
+                            vec4 A4{tri.a.x, tri.a.y, tri.a.z, 1.0f};
+                            vec4 B4{tri.b.x, tri.b.y, tri.b.z, 1.0f};
+                            vec4 C4{tri.c.x, tri.c.y, tri.c.z, 1.0f};
 
-                            vec3 Ar= rotateY(tri.a, angle);
-                            vec3 Br = rotateY(tri.b, angle);
-                            vec3 Cr = rotateY(tri.c, angle);
+                            vec4 At = model.multiply(A4);
+                            vec4 Bt = model.multiply(B4);
+                            vec4 Ct = model.multiply(C4);
 
-                            Ar.z += 4.0f;
-Br.z += 4.0f;
-Cr.z += 4.0f;
+                            vec4 Av = view.multiply(At);
+                            vec4 Bv = view.multiply(Bt);
+                            vec4 Cv = view.multiply(Ct);
 
-                            vec A = project(Ar);
-                            vec B = project(Br);
-                            vec C =  project(Cr);
+                            vec4 Ap = projection.multiply(Av);
+                            vec4 Bp = projection.multiply(Bv);
+                            vec4 Cp = projection.multiply(Cv);
 
-                            drawLine(frameBuffer.data(), width, height, A, B, 0xFF0000FF);
-                            drawLine(frameBuffer.data(), width, height, B, C, 0xFF0000FF);
-                            drawLine(frameBuffer.data(), width, height, C, A, 0xFF0000FF);
+                            Ap.x /= Ap.w;
+                            Ap.y /= Ap.w;
+                            Ap.z /= Ap.w;
 
-                            fillTriangle(
+                            Bp.x /= Bp.w;
+                            Bp.y /= Bp.w;
+                            Bp.z /= Bp.w;
+
+                            Cp.x /= Cp.w;
+                            Cp.y /= Cp.w;
+                            Cp.z /= Cp.w;
+
+                            vec A{
+                                Ap.x * width / 2.0f + width / 2.0f,
+                                height / 2.0f - Ap.y * height / 2.0f
+                            };
+                            vec B{
+                                Bp.x * width / 2.0f + width / 2.0f,
+                                height / 2.0f - Bp.y * height / 2.0f
+                            };
+                            vec C{
+                                Cp.x * width / 2.0f + width / 2.0f,
+                                height / 2.0f - Cp.y * height / 2.0f
+                            };
+
+                            vec3 Aview{Av.x, Av.y, Av.z};
+                            vec3 Bview{Bv.x, Bv.y, Bv.z};
+                            vec3 Cview{Cv.x, Cv.y, Cv.z};
+
+                            vec3 AB = Bview - Aview;
+                            vec3 AC = Cview - Aview;
+
+                            vec3 normal = AB.cross(AC);
+
+                            vec3 cameraOrigin{0.0f, 0.0f, 0.0f};
+
+                            vec3 toCamera = cameraOrigin - Aview;
+
+                            float facing = normal.dot(toCamera);
+
+                            if(facing > 0){
+                                drawLine(frameBuffer.data(), width, height, A, B, 0xFF0000FF);
+                                drawLine(frameBuffer.data(), width, height, B, C, 0xFF0000FF);
+                                drawLine(frameBuffer.data(), width, height, C, A, 0xFF0000FF);
+
+                                fillTriangle(
                                 frameBuffer.data(),
                                 width,
                                 height,
@@ -650,38 +916,40 @@ Cr.z += 4.0f;
                                 B,
                                 C,
                                 0xFF0000FF
-                            );
+                                );
+                            }
+            
+                            
                         }
-                        
+
                         SDL_UpdateTexture(
-                        texture,
-                        nullptr,
-                        frameBuffer.data(),
-                        width * sizeof(uint32_t)
-                        );
+                            texture,
+                            nullptr,
+                            frameBuffer.data(),
+                            width * sizeof(uint32_t)
+                            );
                         SDL_RenderTexture(renderer, texture, nullptr, nullptr);
                         SDL_RenderPresent(renderer);
                         angle += 0.5f;
                     }
                     SDL_DestroyTexture(texture);
                 }
-                SDL_DestroyRenderer(renderer);   
+                SDL_DestroyRenderer(renderer);
             }
-            SDL_DestroyWindow(win);  
+            SDL_DestroyWindow(win);
         }
         else{
-        cout << SDL_GetError() << endl;
+            cout << SDL_GetError() << endl;
         }
     }
 
-    
-    
     SDL_Quit();
 
-
-    //test in main w/o SDL
+    //main test section
     
+ 
+   
 
-return 0;
+    return 0;
 
 }

@@ -1,0 +1,1240 @@
+TINYCARRENDERER — COMPLETE STUDY GUIDE TO THE CURRENT CODE
+===========================================================
+
+Purpose of this guide
+---------------------
+This file explains the types, functions, and rendering stages built so far. It uses the
+names from the current TinyCarRenderer code: vec, vec3, vec4, mat3, mat4, triangle3D,
+mesh, putPixel, insideScreen, clipLine, drawLine, fillTriangle, rotate, rotateAround,
+rotateY, project, rotationX, rotationY, translation, rotationX4, and rotationY4.
+
+The main idea is simple even though the individual equations can look intimidating:
+
+    stored 3D triangle
+        -> model transformation (rotate and move it)
+        -> camera/view transformation (the next/current extension)
+        -> perspective projection (3D becomes 2D)
+        -> triangle/line rasterization (2D shapes become pixel locations)
+        -> framebuffer (pixel colors are stored)
+        -> SDL texture/window (the framebuffer is shown)
+
+Every helper exists to perform one part of that chain or to support another helper.
+
+
+PART 1 — COORDINATES, PIXELS, AND THE FRAMEBUFFER
+==================================================
+
+1. The framebuffer
+------------------
+
+Current creation:
+
+    int width = 800;
+    int height = 600;
+    vector<uint32_t> frameBuffer(width * height);
+
+WHAT IT IS FOR
+The framebuffer is your software-rendered image. SDL does not decide the color of every
+pixel for you. Your code stores one 32-bit color number for every pixel, then gives the
+finished array to SDL.
+
+MEMBERS/VALUES
+- width = number of pixel columns (800).
+- height = number of pixel rows (600).
+- width * height = 480,000 pixel slots.
+- uint32_t = an unsigned 32-bit integer. In the selected SDL format, its bits encode
+  red, green, blue, and alpha channels.
+
+HOW A 2D PIXEL FITS IN A 1D ARRAY
+The screen uses (x,y), but memory uses one index. A row contains width entries, so:
+
+    index = x + y * width
+
+Example with width 800 and pixel (3,2):
+
+    index = 3 + 2 * 800 = 1603
+
+The first two full rows occupy indexes 0 through 1599. Index 1603 is the fourth pixel
+of row 2 because counting begins at zero.
+
+EXPECTED BEHAVIOR
+frameBuffer[0] is the top-left pixel. frameBuffer[799] is the top-right pixel of the
+first row. frameBuffer[800] is the leftmost pixel of the second row.
+
+PIPELINE POSITION
+This is the destination of rasterization and the source image later uploaded to SDL.
+
+
+2. putPixel
+-----------
+
+Current signature:
+
+    void putPixel(uint32_t* v,
+                  const int& w,
+                  const int& h,
+                  const int& x,
+                  const int& y,
+                  const uint32_t& color)
+
+WHAT IT IS FOR
+Writes one color into one valid framebuffer location. This is the lowest-level drawing
+operation in the renderer. Lines and triangles eventually become many putPixel calls.
+
+PARAMETERS
+- v: pointer to the first uint32_t in the framebuffer. frameBuffer.data() supplies it.
+- w: framebuffer width.
+- h: framebuffer height.
+- x: horizontal pixel coordinate; 0 is the left edge.
+- y: vertical pixel coordinate; 0 is the top edge.
+- color: packed 32-bit RGBA color.
+
+STEP BY STEP
+1. Test x >= 0 and y >= 0 so a negative coordinate cannot index memory.
+2. Test x < w and y < h so the coordinate is below the upper bounds.
+3. Convert (x,y) to x + y*w.
+4. Store color in v[x + y*w].
+5. The current code prints "Invalid index" for an invalid location.
+
+EXAMPLE
+
+    putPixel(frameBuffer.data(), 800, 600, 400, 300, 0xFF0000FF);
+
+Index calculation:
+
+    400 + 300*800 = 240400
+
+EXPECTED BEHAVIOR
+The center-ish pixel is red with full alpha in SDL_PIXELFORMAT_RGBA8888. Nothing is
+written when x or y is outside the screen.
+
+IMPORTANT INTUITION
+The pointer v is not itself a std::vector, but it points to the vector's contiguous
+storage. The function only needs that storage and the dimensions.
+
+PIPELINE POSITION
+Final step of software rasterization.
+
+
+3. insideScreen
+---------------
+
+Current signature:
+
+    bool insideScreen(const vec& p, int w, int h)
+
+Current rule:
+
+    return (0 <= p.x && p.x < w && 0 <= p.y && p.y < h);
+
+WHAT IT IS FOR
+Answers one yes/no question: is this 2D point inside the drawable rectangle?
+
+PARAMETERS
+- p: 2D point to test.
+- w, h: screen dimensions.
+
+EXAMPLES
+- insideScreen({0,0}, 800,600) -> true.
+- insideScreen({799,599}, 800,600) -> true.
+- insideScreen({800,200}, 800,600) -> false.
+- insideScreen({-0.1f,20}, 800,600) -> false.
+
+WHY THE MAXIMUM IS w-1 AND h-1
+With width 800, valid integer x coordinates are 0 through 799. x == 800 belongs to the
+next nonexistent column.
+
+PIPELINE POSITION
+Safety/clipping helper used before pixel memory is touched.
+
+
+PART 2 — THE 2D VECTOR TYPE
+===========================
+
+4. struct vec
+-------------
+
+Conceptual form:
+
+    struct vec {
+        float x;
+        float y;
+        ...operators...
+    };
+
+WHAT IT IS FOR
+Stores a 2D point or 2D displacement. The numbers have the same storage in both cases;
+their meaning comes from how the value is used.
+
+MEMBERS
+- x: horizontal component.
+- y: vertical component.
+
+Example point: vec p{400,300} means a location on the screen.
+Example displacement: vec d{5,-2} means five units right and two units upward.
+
+COMMON OPERATORS USED BY THE CODE
+
+    a + b       component-wise addition
+    a - b       component-wise subtraction
+    a * s       scalar multiplication
+    a / s       scalar division
+    a += b      modify a by adding b
+    a == b      true when both components match
+
+Numeric example:
+
+    vec a{10,20};
+    vec b{16,8};
+    vec d = b-a;       // {6,-12}
+    vec half = d/2;    // {3,-6}
+
+Expected meaning: b is reached from a by moving 6 right and 12 up in screen coordinates.
+
+PIPELINE POSITION
+Represents projected vertices, line endpoints, triangle corners, steps, and pixel-test
+positions during the 2D half of the renderer.
+
+
+5. rotate
+---------
+
+Current signature:
+
+    vec rotate(const vec& p, const float& angle)
+
+WHAT IT IS FOR
+Returns point/vector p rotated around the 2D origin (0,0).
+
+PARAMETERS
+- p: input 2D value; const reference avoids copying and prevents modification.
+- angle: angle in degrees in the current code.
+
+STEP BY STEP
+1. Convert degrees to radians because std::sin and std::cos use radians:
+       radians = angle * PI / 180
+2. Calculate:
+       x' = x*cos(radians) - y*sin(radians)
+       y' = x*sin(radians) + y*cos(radians)
+3. Return {x',y'} without changing p.
+
+NUMERIC EXAMPLE
+
+    rotate({1,0}, 90)
+
+At 90 degrees, cos is approximately 0 and sin is 1:
+
+    x' = 1*0 - 0*1 = 0
+    y' = 1*1 + 0*0 = 1
+
+Expected result: approximately {0,1}. A tiny number such as -4.37e-8 may appear instead
+of exact zero because floating-point trigonometry is approximate.
+
+IMPORTANT LIMITATION
+Rotating a screen point such as {400,300} directly rotates it around the screen's
+top-left origin, so it can fly off-screen. Use rotateAround for another pivot.
+
+PIPELINE POSITION
+Early 2D transformation lesson and helper for rotateAround. The current cube uses 3D
+matrix rotations instead.
+
+
+6. rotateAround
+---------------
+
+Current signature:
+
+    vec rotateAround(const vec& p, const vec& pivot, const float& angle)
+
+WHAT IT IS FOR
+Rotates p around an arbitrary pivot rather than around (0,0).
+
+PARAMETERS
+- p: point being rotated.
+- pivot: point that should stay fixed and act as the temporary origin.
+- angle: rotation in degrees.
+
+STEP BY STEP
+1. vec v = p - pivot; moves the coordinate description so pivot behaves like zero.
+2. vec v_f = rotate(v, angle); rotates that relative displacement.
+3. v_f += pivot; returns from pivot-local coordinates to screen coordinates.
+4. Return v_f.
+
+NUMERIC EXAMPLE
+Rotate p={12,10} around pivot={10,10} by 90 degrees:
+
+    local = {12,10}-{10,10} = {2,0}
+    rotated local = {0,2}
+    result = {0,2}+{10,10} = {10,12}
+
+EXPECTED BEHAVIOR
+The point remains two units from the pivot, but its direction around the pivot changes.
+The pivot itself would remain unchanged because pivot-pivot equals {0,0}.
+
+PIPELINE POSITION
+2D transformation stage; also teaches the local-space idea later used by model matrices.
+
+
+PART 3 — CLIPPING AND LINE RASTERIZATION
+=========================================
+
+7. clipLine
+-----------
+
+Current signature:
+
+    bool clipLine(vec& a, vec& b, int w, int h)
+
+WHAT IT IS FOR
+Attempts to replace off-screen endpoints with intersection points on the screen boundary.
+Returns true when a visible segment should remain and false when the line is rejected.
+
+WHY a AND b ARE NON-CONST REFERENCES
+Clipping must change the caller's copies of a and b. drawLine protects its original const
+inputs by first making aClip=a and bClip=b, then passes those mutable copies.
+
+PARAMETERS
+- a, b: endpoints, possibly modified by the function.
+- w, h: clipping rectangle size. Its edges are x=0, x=w-1, y=0, y=h-1.
+
+CURRENT APPROACH, STEP BY STEP
+1. If both points satisfy insideScreen, accept without changes.
+2. Handle/reject special vertical lines to avoid division by b.x-a.x == 0.
+3. Handle/reject special horizontal lines.
+4. For a general line, calculate slope and y-intercept:
+       m = (b.y-a.y)/(b.x-a.x)
+       yint = a.y-m*a.x
+       line equation: y = m*x + yint
+5. If one endpoint is outside, intersect it with a boundary:
+       left x=0:       y=yint
+       right x=w-1:    y=m*(w-1)+yint
+       top y=0:        x=-yint/m
+       bottom y=h-1:   x=((h-1)-yint)/m
+6. The extended version first rejects two endpoints lying entirely on the same outside
+   side, then tries to clip both-outside crossing lines.
+
+NUMERIC EXAMPLE
+Screen 800x600, a={-100,300}, b={100,300}. This is horizontal and crosses the left edge.
+The visible result should be a={0,300}, b={100,300}, and true.
+
+EXPECTED BEHAVIOR
+drawLine should rasterize only the portion inside the screen.
+
+CURRENT LIMITATIONS TO REMEMBER
+This custom slope/intercept clipper is a learning implementation, not yet a complete
+standard line clipper. Corner cases can require clipping an endpoint more than once;
+vertical/horizontal division needs special treatment; and two outside points can still
+cross the viewport. A standard Cohen-Sutherland or Liang-Barsky implementation would
+handle these cases systematically. The intended contract remains useful:
+
+    true  -> a and b describe the visible segment
+    false -> no visible segment exists
+
+PIPELINE POSITION
+Between projected screen coordinates and line rasterization.
+
+
+8. drawLine
+-----------
+
+Current signature:
+
+    void drawLine(uint32_t* v, const int& w, const int& h,
+                  const vec& a, const vec& b, const uint32_t& color)
+
+WHAT IT IS FOR
+Converts a mathematical segment between two floating-point 2D endpoints into individual
+pixel writes. The current algorithm is DDA: Digital Differential Analyzer.
+
+PARAMETERS
+- v, w, h: framebuffer storage and size.
+- a, b: original endpoints.
+- color: color of every selected pixel.
+
+STEP BY STEP
+1. Copy a and b into aClip and bClip because the inputs are const.
+2. Call clipLine(aClip,bClip,w,h). Stop if it returns false.
+3. If endpoints are identical, round them and draw one pixel.
+4. Otherwise calculate d=bClip-aClip.
+5. Choose s=max(abs(d.x),abs(d.y)). This makes the number of steps at least as large
+   as the largest coordinate change, preventing obvious holes.
+6. Calculate step=d/s. It is the movement per iteration.
+7. Start c=aClip.
+8. Repeat from i=0 through i<=s:
+   a. Optionally verify c using insideScreen.
+   b. round(c.x) and round(c.y) to select an integer pixel.
+   c. call putPixel.
+   d. c += step.
+
+NUMERIC EXAMPLE
+Draw from {2,2} to {5,4}:
+
+    d = {3,2}
+    s = max(3,2) = 3
+    step = {3,2}/3 = {1,0.6667}
+
+Sampled positions and rounded pixels:
+
+    {2,2}       -> (2,2)
+    {3,2.6667}  -> (3,3)
+    {4,3.3334}  -> (4,3)
+    {5,4}       -> (5,4)
+
+EXPECTED BEHAVIOR
+A connected-looking approximation of the segment appears in the framebuffer.
+
+WHY i <= s
+Both endpoints should be included. With three intervals there are four sample positions.
+
+PIPELINE POSITION
+2D line rasterizer. The main loop calls it three times for triangle outlines.
+
+
+PART 4 — TRIANGLE RASTERIZATION
+================================
+
+9. fillTriangle
+---------------
+
+Current call shape:
+
+    fillTriangle(frameBuffer.data(), width, height, A, B, C, color);
+
+WHAT IT IS FOR
+Turns the entire interior of a 2D triangle into colored framebuffer pixels. Lines only
+draw the three edges; fillTriangle makes the triangle a surface.
+
+PARAMETERS
+- framebuffer pointer, width, height: output image.
+- A, B, C: three projected 2D corners.
+- color: fill color.
+
+INTENDED STEP-BY-STEP BEHAVIOR
+1. Find a bounding rectangle:
+       minX=min(A.x,B.x,C.x), maxX=max(...)
+       minY=min(A.y,B.y,C.y), maxY=max(...)
+2. Clamp that rectangle to screen bounds.
+3. Visit each candidate pixel in the rectangle.
+4. Use signed edge/cross-product tests (or equivalent barycentric tests) to determine
+   whether the pixel lies on the same inside side of all three edges.
+5. Call putPixel for every inside pixel.
+
+CONCRETE EXAMPLE
+For A={1,1}, B={5,1}, C={1,4}, the bounding box is x=1..5, y=1..4. The function only
+tests those 20 positions, not the entire 800x600 screen. A point such as {2,2} lies
+inside; {5,4} lies outside.
+
+EXPECTED BEHAVIOR
+A solid triangular region appears. Because the current renderer has no depth buffer,
+later triangles overwrite earlier triangles even if they are geometrically behind them.
+
+MAJOR CURRENT LIMITATIONS
+- No z/depth value is supplied, so correct hidden-surface ordering is impossible.
+- No interpolated vertex color, normal, texture coordinate, or UV exists yet.
+- Drawing the outline before filling it with the same color is visually redundant.
+- Triangles partly outside the screen require safe bounds/clipping behavior.
+
+PIPELINE POSITION
+Main surface rasterization stage after projection.
+
+
+PART 5 — 3D VECTOR AND GEOMETRY TYPES
+======================================
+
+10. struct vec3
+--------------
+
+Current members:
+
+    float x;
+    float y;
+    float z;
+
+WHAT IT IS FOR
+Represents a 3D position or direction. Cube vertices start as vec3 values.
+
+MEMBERS
+- x: left/right axis.
+- y: down/up axis in the mathematical 3D space.
+- z: depth axis. In the current convention, the cube is translated to positive z.
+
+OPERATORS
+
+operator+
+    {ax+bx, ay+by, az+bz}. Example {1,2,3}+{4,5,6}={5,7,9}.
+
+operator-
+    displacement between points. {5,4,3}-{2,1,1}={3,3,2}.
+
+operator*(float s)
+    scales all components. {1,-2,3}*2={2,-4,6}.
+
+operator/(float s)
+    divides all components. {2,4,6}/2={1,2,3}. s must not be zero.
+
+operator+=, operator-=, operator*=
+    modify the left object and return *this so the operation behaves naturally.
+
+operator==
+    exact component comparison. This is fine for some controlled values, but results of
+    sin/cos usually need an epsilon comparison because floats are approximate.
+
+PIPELINE POSITION
+Model vertices, transformed 3D positions, directions, edges, and later normals/camera data.
+
+
+11. vec3::magnitude
+-------------------
+
+Signature:
+
+    float magnitude() const
+
+WHAT IT IS FOR
+Returns vector length:
+
+    sqrt(x*x + y*y + z*z)
+
+EXAMPLE
+
+    vec3 v{3,4,0};
+    v.magnitude();     // 5
+
+because sqrt(9+16)=5.
+
+PIPELINE POSITION
+General math support, especially normalization, distances, lighting, and normals.
+
+
+12. vec3::normalized
+--------------------
+
+Signature:
+
+    vec3 normalized() const
+
+WHAT IT IS FOR
+Returns the same direction with length 1.
+
+STEP BY STEP
+1. m=magnitude().
+2. If m is not zero, return *this/m.
+3. If m is zero, return {0,0,0} to avoid division by zero.
+
+EXAMPLE
+
+    {3,4,0}.normalized() = {0.6,0.8,0}
+
+Its length is sqrt(0.36+0.64)=1.
+
+PIPELINE POSITION
+Prepares direction vectors for lighting, camera axes, and consistent geometric tests.
+
+
+13. vec3::dot
+-------------
+
+Signature:
+
+    float dot(const vec3& other) const
+
+Formula:
+
+    x*other.x + y*other.y + z*other.z
+
+WHAT IT IS FOR
+Measures directional alignment.
+
+EXAMPLES
+- {1,0,0}.dot({1,0,0}) = 1: same direction.
+- {1,0,0}.dot({0,1,0}) = 0: perpendicular.
+- {1,0,0}.dot({-1,0,0}) = -1: opposite.
+
+For normalized vectors, dot equals cos(angle between them).
+
+PIPELINE POSITION
+Future back-face culling, lighting, and camera visibility tests.
+
+
+14. vec3 cross product
+----------------------
+
+Expected member/helper name in the project discussion: cross.
+
+WHAT IT IS FOR
+Produces a vector perpendicular to two input vectors:
+
+    a cross b = {
+        a.y*b.z - a.z*b.y,
+        a.z*b.x - a.x*b.z,
+        a.x*b.y - a.y*b.x
+    }
+
+EXAMPLE
+
+    {1,0,0} cross {0,1,0} = {0,0,1}
+
+For triangle vertices A,B,C:
+
+    AB = B-A
+    AC = C-A
+    normal = AB.cross(AC)
+
+EXPECTED BEHAVIOR
+normal is perpendicular to the triangle. Reversing vertex order reverses the normal.
+
+PIPELINE POSITION
+Future face normals, back-face culling, and lighting.
+
+
+15. struct triangle3D
+---------------------
+
+Conceptual/current members:
+
+    vec3 a;
+    vec3 b;
+    vec3 c;
+
+WHAT IT IS FOR
+Bundles exactly three 3D vertices into the smallest surface primitive used by the renderer.
+
+EXAMPLE
+
+    triangle3D tri{
+        {-1,-1,3},
+        { 1,-1,3},
+        { 0, 1,3}
+    };
+
+EXPECTED BEHAVIOR
+The main loop transforms and projects all three members, producing 2D A, B, and C.
+
+WHY TRIANGLES
+Three non-collinear points always define one plane. Triangles cannot become geometrically
+twisted the way a four-corner polygon can, and all larger mesh faces can be decomposed
+into triangles.
+
+PIPELINE POSITION
+Basic input primitive to the current render loop.
+
+
+16. struct mesh
+---------------
+
+Current members:
+
+    vector<triangle3D> triangles;
+    vector<vec3> vertices;
+
+WHAT IT IS FOR
+Groups geometry belonging to one object.
+
+MEMBERS
+- vertices: reusable model-space points, such as the cube's eight corners.
+- triangles: surfaces that the renderer can iterate and draw.
+
+CUBE EXAMPLE
+The cube defines a through h at coordinates +/-1, stores 8 vertices, and stores 12
+triangles: two triangles for each of six faces.
+
+EXPECTED BEHAVIOR
+
+    for (const triangle3D& tri : cube.triangles)
+
+visits every surface triangle once per frame.
+
+CURRENT DESIGN NOTE
+triangle3D stores copies of vec3 coordinates rather than indexes into vertices. That is
+easy to understand, but it duplicates data. A later indexed mesh might store vertex
+indices in each triangle.
+
+PIPELINE POSITION
+Model-data/source stage.
+
+
+PART 6 — SIMPLE 3D ROTATION AND PROJECTION
+===========================================
+
+17. rotateY
+-----------
+
+Signature:
+
+    vec3 rotateY(const vec3& p, float angle)
+
+WHAT IT IS FOR
+Rotates a 3D point around the Y axis using direct formulas.
+
+STEP BY STEP
+1. Convert degrees to radians.
+2. Leave y unchanged because Y is the rotation axis.
+3. Mix x and z:
+       x' = x*cos + z*sin
+       y' = y
+       z' = -x*sin + z*cos
+4. Return the new vec3.
+
+EXAMPLE
+
+    rotateY({1,0,0}, 90) -> approximately {0,0,-1}
+
+EXPECTED BEHAVIOR
+The point circles around the Y axis while keeping the same distance from that axis.
+
+PIPELINE POSITION
+Earlier direct 3D transformation. The current main pipeline has replaced its job with
+rotationY4 and the model matrix, but it remains valuable for understanding the formula.
+
+
+18. project
+-----------
+
+Current signature:
+
+    vec project(const vec3& p)
+
+Current behavior:
+
+    if (p.z != 0) {
+        float x = p.x / p.z;
+        float y = p.y / p.z;
+        return {x*200 + 400, 300 - y*200};
+    }
+    return {0,0};
+
+WHAT IT IS FOR
+Performs simple perspective division and converts centered mathematical coordinates into
+800x600 screen coordinates.
+
+PARAMETER
+- p: camera-relative 3D point. At the present stage it is the model-transformed point.
+
+STEP BY STEP
+1. Reject the undefined p.z==0 case.
+2. Divide x and y by z. Farther values become closer to zero.
+3. Multiply by 200 to select a visible screen scale/focal length.
+4. Add 400 to x to move mathematical x=0 to the screen center.
+5. Compute 300-y*200. Subtraction flips Y because mathematical +Y is up while screen
+   +Y is down, and 300 moves the origin to vertical center.
+
+NUMERIC EXAMPLE
+
+    p = {1, 0.5, 4}
+    normalized x = 1/4 = 0.25
+    normalized y = 0.5/4 = 0.125
+    screen x = 0.25*200+400 = 450
+    screen y = 300-0.125*200 = 275
+
+Expected result: {450,275}.
+
+PERSPECTIVE INTUITION
+Compare {1,0,2} and {1,0,10}:
+
+    1/2=0.5  -> screen x 500
+    1/10=0.1 -> screen x 420
+
+The farther point appears nearer the center, which makes distant objects look smaller.
+
+CURRENT LIMITATIONS
+- p.z != 0 is not a real near-plane check. Negative or tiny positive z can flip/explode.
+- The constants 200,400,300 assume an 800x600 viewport.
+- This is not yet a full FOV/aspect-ratio/near/far projection matrix.
+- No depth value is returned to fillTriangle.
+
+PIPELINE POSITION
+Converts camera/3D space to 2D screen space.
+
+
+PART 7 — 3x3 MATRICES
+======================
+
+19. struct mat3
+--------------
+
+Member:
+
+    float m[3][3];
+
+WHAT IT IS FOR
+Stores a 3D linear transformation. A matrix is best understood as a machine: input one
+vec3, receive one transformed vec3.
+
+WHY 3x3
+Three output components each need a weighted combination of three input components.
+mat3 can express rotation, scale, and shear, but not a constant 3D translation by itself.
+
+PIPELINE POSITION
+Earlier transform representation and foundation for mat4.
+
+
+20. mat3::multiply(const vec3& v)
+--------------------------------
+
+WHAT IT IS FOR
+Applies the current matrix to one vec3.
+
+STEP BY STEP
+Each result component is one row dotted with v:
+
+    result.x = m[0][0]*v.x + m[0][1]*v.y + m[0][2]*v.z
+    result.y = m[1][0]*v.x + m[1][1]*v.y + m[1][2]*v.z
+    result.z = m[2][0]*v.x + m[2][1]*v.y + m[2][2]*v.z
+
+EXAMPLE
+Identity matrix times {2,3,4} returns {2,3,4} because each row selects one component.
+
+CALL INTUITION
+
+    rY.multiply(p)
+
+means rY is the current object (this->m) and p is the parameter: rY * p.
+
+PIPELINE POSITION
+Applies an older 3D transform to model vertices.
+
+
+21. mat3::multiply(const mat3& other)
+--------------------------------------
+
+WHAT IT IS FOR
+Combines two transformations into one matrix.
+
+CURRENT LOOP IDEA
+
+    for i = result row
+      for j = result column
+        for k = matching components
+          result.m[i][j] += m[i][k] * other.m[k][j]
+
+mat3 mult{} is essential because += needs every cell to start at zero.
+
+EXAMPLE/ORDER
+
+    mat3 combined = rY.multiply(rX);
+    vec3 result = combined.multiply(p);
+
+This means (rY*rX)*p, so p goes through rX first, then rY. Matrix application reads
+right-to-left.
+
+EXPECTED BEHAVIOR
+rY.multiply(rX.multiply(p)) and rY.multiply(rX).multiply(p) should give the same result
+apart from tiny floating-point differences.
+
+PIPELINE POSITION
+Pre-combines model transformations so every vertex needs fewer separate calls.
+
+
+22. rotationX and rotationY
+---------------------------
+
+Signatures:
+
+    mat3 rotationX(float angle)
+    mat3 rotationY(float angle)
+
+WHAT THEY ARE FOR
+Build matrices; they do not rotate a point until multiply is called.
+
+rotationX leaves x unchanged and rotates the Y/Z plane:
+
+    [1     0      0]
+    [0   cos   -sin]
+    [0   sin    cos]
+
+rotationY leaves y unchanged and rotates the X/Z plane:
+
+    [ cos  0   sin]
+    [  0   1    0 ]
+    [-sin  0   cos]
+
+EXAMPLES
+- rotationX(90).multiply({0,1,0}) -> approximately {0,0,1}.
+- rotationY(90).multiply({1,0,0}) -> approximately {0,0,-1}.
+
+PIPELINE POSITION
+Model-space rotation builders; current main uses their 4x4 equivalents.
+
+
+PART 8 — HOMOGENEOUS COORDINATES AND 4x4 MATRICES
+==================================================
+
+23. struct vec4
+--------------
+
+Members:
+
+    float x, y, z, w;
+
+WHAT IT IS FOR
+Represents a 3D point/direction in homogeneous form so a 4x4 matrix can express rotation
+and translation in the same multiplication system.
+
+MEMBER w
+- w=1 means a position. Translation affects it.
+- w=0 means a direction. Translation should not affect it.
+
+EXAMPLE
+
+    vec3 p{1,2,3};
+    vec4 P{p.x,p.y,p.z,1.0f};
+
+The scene is not physically four-dimensional. w is mathematical bookkeeping.
+
+INITIALIZATION WARNING
+vec4 v; leaves primitive members uninitialized. vec4 v{} or vec4 v{0,0,0,0} zeroes them.
+
+PIPELINE POSITION
+Carries model vertices through mat4 transformations.
+
+
+24. struct mat4
+--------------
+
+Member:
+
+    float m[4][4];
+
+WHAT IT IS FOR
+General transformation representation for rotation, translation, view, and eventually
+projection.
+
+PIPELINE POSITION
+Core model/view transformation tool.
+
+
+25. mat4::multiply(const vec4& v)
+--------------------------------
+
+WHAT IT IS FOR
+Applies one 4x4 transform to one homogeneous vertex.
+
+STEP BY STEP
+
+    V.x = row 0 dot {v.x,v.y,v.z,v.w}
+    V.y = row 1 dot {v.x,v.y,v.z,v.w}
+    V.z = row 2 dot {v.x,v.y,v.z,v.w}
+    V.w = row 3 dot {v.x,v.y,v.z,v.w}
+
+EXAMPLE WITH TRANSLATION
+translation(10,20,30) times {1,2,3,1} returns {11,22,33,1}.
+The same matrix times direction {1,2,3,0} returns {1,2,3,0}.
+
+EXPECTED BEHAVIOR
+M.multiply(v) means M*v; M is implicitly this inside the member function.
+
+PIPELINE POSITION
+Transforms each cube vertex from local to world, and later world to camera space.
+
+
+26. mat4::multiply(const mat4& other)
+--------------------------------------
+
+WHAT IT IS FOR
+Combines two 4x4 transformations.
+
+ALGORITHM
+
+    mat4 mult{};
+    for i in 0..3
+      for j in 0..3
+        for k in 0..3
+          mult.m[i][j] += m[i][k] * other.m[k][j];
+
+EXAMPLE TEST
+identity.multiply(translation(0,0,4)) must equal:
+
+    1 0 0 0
+    0 1 0 0
+    0 0 1 4
+    0 0 0 1
+
+ORDER EXAMPLE
+
+    mat4 model = T.multiply(rotation);
+
+means model=T*rotation. A vertex is rotated first and translated second.
+
+PIPELINE POSITION
+Builds a single model matrix before the triangle loop.
+
+
+27. translation
+---------------
+
+Signature:
+
+    mat4 translation(float tx, float ty, float tz)
+
+WHAT IT IS FOR
+Builds a matrix that adds a constant displacement to positions.
+
+MATRIX
+
+    [1 0 0 tx]
+    [0 1 0 ty]
+    [0 0 1 tz]
+    [0 0 0  1]
+
+PARAMETERS
+- tx: movement along X.
+- ty: movement along Y.
+- tz: movement along Z.
+
+EXAMPLE
+
+    translation(0,0,4).multiply({-1,-1,-1,1})
+    -> {-1,-1,3,1}
+
+WHY THE CUBE NEEDS +4 Z
+Its local z values range from -1 to +1. Leaving it at the origin would put vertices near
+or behind z=0, where project divides by z. Moving it makes its range approximately 3..5,
+in front of the current camera convention.
+
+PIPELINE POSITION
+Model positioning and simple view-camera movement when used with negative camera position.
+
+
+28. rotationX4 and rotationY4
+--------------------------------
+
+Signatures:
+
+    mat4 rotationX4(float angle)
+    mat4 rotationY4(float angle)
+
+WHAT THEY ARE FOR
+The same rotations as rotationX/rotationY, embedded in 4x4 matrices so they can combine
+with translation. The lower-right entry is 1 and the remaining new entries are zero.
+
+EXAMPLES
+- rotationX4(90).multiply({0,1,0,1}) -> approximately {0,0,1,1}.
+- rotationY4(90).multiply({1,0,0,1}) -> approximately {0,0,-1,1}.
+
+PIPELINE POSITION
+Current model rotation builders.
+
+
+29. The model matrix
+--------------------
+
+Current construction:
+
+    mat4 rX = rotationX4(angle);
+    mat4 rY = rotationY4(angle);
+    mat4 T  = translation(0,0,4);
+    mat4 rotation = rY.multiply(rX);
+    mat4 model = T.multiply(rotation);
+
+WHAT IT IS FOR
+Moves a vertex from local/model space into world space.
+
+ORDER
+
+    model = T * rY * rX
+
+Applied right-to-left:
+1. rotate around X;
+2. rotate around Y;
+3. translate forward by 4.
+
+WHY TRANSLATION COMES LAST
+The cube spins around its own local center and is then placed forward. If translation
+happened before rotation, the position offset itself would rotate and the cube would
+orbit around the world origin.
+
+PIPELINE POSITION
+First major transformation stage in the current main loop.
+
+
+PART 9 — THE CURRENT MAIN RENDER PIPELINE
+==========================================
+
+30. int main(int argc, char* argv[])
+-----------------------------------------
+
+WHAT IT IS FOR
+Creates the application resources, builds the cube, repeatedly renders frames, handles
+input, and destroys resources at shutdown.
+
+PARAMETERS
+- argc: number of command-line arguments.
+- argv: array of argument strings. The current program does not meaningfully use them.
+
+INITIALIZATION, STEP BY STEP
+1. SDL_Init(SDL_INIT_VIDEO) starts SDL's video system. Check its documented success/failure
+   convention carefully; a reversed condition can place the whole program in the error path.
+2. Set width=800 and height=600.
+3. Allocate frameBuffer with width*height entries.
+4. SDL_CreateWindow creates the OS window.
+5. SDL_CreateRenderer creates SDL's presentation renderer.
+6. SDL_CreateTexture creates an 800x600 streaming RGBA texture. "Streaming" means its
+   pixels can be updated every frame from CPU memory.
+7. Build cube vertices a..h and its 12 triangle faces.
+8. Set angle=0.
+
+ONE FRAME, STEP BY STEP
+1. Clear framebuffer:
+       fill(frameBuffer.begin(), frameBuffer.end(), 0x000000FF);
+2. Poll SDL events. Window close or Escape sets stop=true.
+3. Build rX, rY, T, rotation, and model once for the frame.
+4. For each triangle in cube.triangles:
+   a. Convert tri.a/b/c from vec3 to vec4 with w=1.
+   b. Apply model.multiply to obtain At/Bt/Ct.
+   c. Temporarily copy xyz back into Ar/Br/Cr vec3 values.
+   d. project each transformed point to 2D A/B/C.
+   e. drawLine for AB, BC, and CA.
+   f. fillTriangle for the face.
+5. SDL_UpdateTexture copies the CPU framebuffer to the SDL texture. The pitch is
+   width*sizeof(uint32_t), the byte length of one row.
+6. SDL_RenderTexture copies the texture into the render target.
+7. SDL_RenderPresent displays the completed frame.
+8. angle += 0.5f makes the next frame use a slightly different rotation.
+
+ONE VERTEX TRACE WITH EASY NUMBERS
+Assume angle=0 and local vertex a={-1,-1,-1}.
+
+1. Homogeneous conversion: A4={-1,-1,-1,1}.
+2. Zero-degree rotations change nothing.
+3. T adds 4 to z: At={-1,-1,3,1}.
+4. Convert to Ar={-1,-1,3}.
+5. Perspective division:
+       x=-1/3=-0.3333
+       y=-1/3=-0.3333
+6. Screen conversion:
+       screenX=-0.3333*200+400 = about 333.3
+       screenY=300-(-0.3333*200) = about 366.7
+7. Rasterization eventually rounds nearby sample locations to integer pixels.
+
+RESOURCE CLEANUP
+After the loop:
+
+    SDL_DestroyTexture(texture);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(win);
+    SDL_Quit();
+
+This releases resources in roughly the reverse order of creation.
+
+
+31. The view/camera stage being introduced
+-------------------------------------------
+
+Current proposed wiring:
+
+    vec3 cameraPos{0,0,0};
+    mat4 view = translation(-cameraPos.x,
+                            -cameraPos.y,
+                            -cameraPos.z);
+
+    vec4 At = model.multiply(A4);
+    vec4 Av = view.multiply(At);
+
+WHAT IT IS FOR
+Converts world-space positions into positions relative to the camera.
+
+WHY THE NEGATIVE CAMERA POSITION
+If a cube is at world z=4 and camera at world z=1, their relative separation is 4-1=3.
+Keeping the mathematical camera at zero and shifting the world by -1 produces the same
+camera-space coordinate.
+
+TEST
+cameraPos={0,0,0} builds identity translation, so the image should remain unchanged.
+cameraPos={0,0,1} makes world points one unit nearer in camera space.
+
+CURRENT LIMITATION
+This view matrix handles camera position only, not camera rotation. A full view transform
+is the inverse of the camera's world transform.
+
+
+PART 10 — WHAT EXISTS, WHAT IS MISSING, AND HOW TO DEBUG IT
+============================================================
+
+Current completed conceptual stages:
+
+    model mesh
+      -> 4x4 X/Y rotation and translation
+      -> simple perspective project()
+      -> line clipping/rasterization
+      -> triangle filling
+      -> framebuffer
+      -> SDL presentation
+
+Important stages not complete yet:
+- robust near-plane/triangle clipping;
+- full camera rotation/view matrix;
+- configurable FOV/aspect/near/far projection matrix;
+- back-face culling;
+- z/depth buffer;
+- normals and lighting;
+- OBJ loading;
+- UV coordinates and textures.
+
+WHY THE CUBE CAN LOOK WRONG EVEN WHEN MATRICES ARE RIGHT
+fillTriangle has no depth buffer. A far triangle drawn later can overwrite a near triangle.
+There is also no back-face culling, so faces pointing away from the camera are still drawn.
+This is a visibility problem, not proof that rotation or projection is wrong.
+
+BEST DEBUGGING METHOD: TRACE ONE VERTEX
+Temporarily choose angle=0 and follow one vertex through:
+
+    local vec3
+    -> vec4 w=1
+    -> model result
+    -> view result
+    -> vec3 bridge
+    -> x/z and y/z
+    -> screen coordinates
+
+At every stage, compare with hand arithmetic. Identity and zero-angle transforms should
+change nothing. translation(0,0,4) should change only z. cameraPos={0,0,0} should change
+nothing. These invariants localize bugs quickly.
+
+
+QUICK REFERENCE — EACH ITEM IN ONE LINE
+========================================
+
+vec                         stores 2D points/displacements.
+vec3                        stores 3D points/directions.
+vec4                        carries a 3D value through homogeneous 4x4 transforms.
+mat3                        stores a 3D linear transform.
+mat4                        stores rotation/translation/view transforms together.
+triangle3D                  groups three 3D vertices into one surface.
+mesh                        groups the vertices and triangles of an object.
+putPixel                    writes one safe framebuffer pixel.
+insideScreen                tests whether a 2D point lies in the viewport.
+clipLine                    attempts to trim a segment to the viewport.
+drawLine                    samples a 2D segment into pixels using DDA.
+fillTriangle                tests/fills pixels inside a projected triangle.
+rotate                      rotates a 2D value around (0,0).
+rotateAround                translates to a pivot, rotates, and translates back.
+rotateY                     directly rotates a vec3 around Y.
+project                     divides by z and maps centered 3D values to screen pixels.
+mat3.multiply(vec3)         applies a 3x3 transform.
+mat3.multiply(mat3)         combines two 3x3 transforms.
+rotationX/rotationY         build 3x3 rotation transforms.
+mat4.multiply(vec4)         applies a homogeneous transform.
+mat4.multiply(mat4)         combines two homogeneous transforms.
+translation                builds a 4x4 movement transform.
+rotationX4/rotationY4       build 4x4 rotations compatible with translation.
+model                       combined local-to-world transformation.
+view                        world-to-camera transformation.
+frameBuffer                 the CPU-side image being constructed.
+SDL_UpdateTexture           uploads that image to SDL.
+SDL_RenderPresent           makes the finished frame visible.
+
+
+FINAL MENTAL MODEL
+==================
+
+Do not try to memorize the renderer as unrelated equations. Ask what space a value is in:
+
+    cube.triangles       local/model space
+    model * vertex       world space
+    view * world         camera space
+    project(camera)      screen space
+    rasterize(screen)    framebuffer pixel indexes
+    SDL presentation     visible window
+
+If a value looks wrong, find the first stage where it stops matching its expected space.
+That is the organizing idea behind the entire TinyCarRenderer.
