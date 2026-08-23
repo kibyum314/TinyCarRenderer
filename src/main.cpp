@@ -546,7 +546,7 @@ float *minMax(const int& w, const int& h, const vec& a, const vec& b, const vec&
 
 }
 
-void fillTriangle(uint32_t* v,float* depthBuffer, int w,int h, const vec& a, const vec& b, const vec& c, uint32_t color, const float& aD, const float& bD, const float& cD){
+void fillTriangle(uint32_t* v,float* depthBuffer, int w,int h, const vec& a, const vec& b, const vec& c, uint32_t litColor, const float& aD, const float& bD, const float& cD){
 
     float* arr = minMax(w, h, a, b, c);
 
@@ -596,7 +596,7 @@ void fillTriangle(uint32_t* v,float* depthBuffer, int w,int h, const vec& a, con
 
             if(insideTriangle(a, b, c, veccy) && depth < depthBuffer[index]){
                  depthBuffer[index] = depth;
-                putPixel(v, w, h, x, y, color);
+                putPixel(v, w, h, x, y, litColor);
             }
         }
     }
@@ -827,7 +827,7 @@ int main(int argc, char *argv[]){
 
                     };
 
-                    float angle = 0.0f;
+                    float angle = 35.0f;
 
                     while(!stop){
 
@@ -882,6 +882,8 @@ int main(int argc, char *argv[]){
                             100.0f
                         );
                         
+                        vec3 lightDir{-1.0f, -1.0f, -1.0f};
+
                         for(const triangle3D& tri: cube.triangles){
                             vec4 A4{tri.a.x, tri.a.y, tri.a.z, 1.0f};
                             vec4 B4{tri.b.x, tri.b.y, tri.b.z, 1.0f};
@@ -933,6 +935,28 @@ int main(int argc, char *argv[]){
 
                             vec3 normal = AB.cross(AC);
 
+                            vec3 unitNormal = normal.normalized();
+
+                            lightDir = lightDir.normalized();
+
+
+                            float brightness = unitNormal.dot(lightDir);
+
+                            if(brightness < 0.0f){
+                                brightness = 0.0f;
+                            }
+
+                            float ambient = 0.2f;
+                            brightness = ambient + brightness * (1.0f - ambient);
+
+                            uint8_t shade = static_cast<uint8_t>(brightness * 255.0f);
+                            uint32_t litColor =
+                                (static_cast<uint32_t>(shade) << 24) |
+                                0x000000FF;
+                                (static_cast<uint32_t>(shade) << 16) |
+                                (static_cast<uint32_t>(shade) << 8)  |
+                                0xFF;
+
                             vec3 cameraOrigin{0.0f, 0.0f, 0.0f};
 
                             vec3 toCamera = cameraOrigin - Aview;
@@ -952,7 +976,7 @@ int main(int argc, char *argv[]){
                                 A,
                                 B,
                                 C,
-                                0xFF0000FF,
+                                litColor,
                                 Ap.z,
                                 Bp.z,
                                 Cp.z
@@ -986,6 +1010,7 @@ int main(int argc, char *argv[]){
     SDL_Quit();
 
     //main test section
+    
     
  
    
