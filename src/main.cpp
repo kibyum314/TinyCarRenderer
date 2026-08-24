@@ -8,6 +8,9 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <limits>
+#include <fstream>
+#include <string>
+#include <sstream>
 using namespace std;
 
 // -----------------------------------------------------------------------------
@@ -735,7 +738,6 @@ mat4 rotationX4(float angle){
 
 }
 
-
 mat4 perspective(float fovDegrees, float aspect, float nearPlane, float farPlane){
 
     mat4 P{};
@@ -755,15 +757,184 @@ mat4 perspective(float fovDegrees, float aspect, float nearPlane, float farPlane
 
     return P;
 }
+
+/*mesh loadOBJ(const string& filename){
+
+    ifstream file(filename);
+
+    string line;
+    mesh loadedMesh;
+
+    if(!file.is_open()){
+        cout << "Failed to open: " << filename << endl;
+    }
+    else{
+        while(getline(file, line)){
+            if(line.size() > 1 && line[0] == 'v' && line[1] == ' '){
+                stringstream ss(line);
+
+                char type;
+                float x, y, z;
+
+                ss >> type >> x >> y >> z;
+
+                vec3 v{x, y, z};
+
+                loadedMesh.vertices.push_back(v);
+
+            }
+              if(line.size() > 1 && line[0] == 'f' && line[1] == ' '){
+                stringstream ss(line);
+
+                char type;
+                string s1, s2, s3 , s4;
+                
+                ss >> type >> s1 >> s2 >> s3 >> s4;
+
+                if(s4 != ""){
+
+                    int x = stoi(s1.substr(0, s1.find('/')));
+                    int y = stoi(s2.substr(0, s2.find('/')));
+                    int z = stoi(s3.substr(0, s3.find('/')));
+                    int e = stoi(s4.substr(0, s4.find('/')));
+
+                    triangle3D t{loadedMesh.vertices[x-1],
+                                 loadedMesh.vertices[y-1],
+                                 loadedMesh.vertices[z-1]};
+
+                    triangle3D tt{loadedMesh.vertices[x-1],
+                                 loadedMesh.vertices[z-1],
+                                 loadedMesh.vertices[e-1]};
+
+                    loadedMesh.triangles.push_back(t);             
+                    loadedMesh.triangles.push_back(tt);             
+
+                }
+                else{
+
+                    int x = stoi(s1.substr(0, s1.find('/')));
+                    int y = stoi(s2.substr(0, s2.find('/')));
+                    int z = stoi(s3.substr(0, s3.find('/')));
+
+                    triangle3D t{loadedMesh.vertices[x-1],
+                                loadedMesh.vertices[y-1],
+                                loadedMesh.vertices[z-1]};
+
+                    loadedMesh.triangles.push_back(t);
+
+                }
+
+            }
+        }
+    }
+
+    return loadedMesh;
+}*/
+
+mesh loadOBJ(const string& filename){
+
+    ifstream file(filename);
+
+    string line;
+    mesh loadedMesh;
+
+    if(!file.is_open()){
+        cout << "Failed to open: " << filename << endl;
+    }
+    else{
+        while(getline(file, line)){
+            if(line.size() > 1 && line[0] == 'v' && line[1] == ' '){
+                stringstream ss(line);
+
+                char type;
+                float x, y, z;
+
+                ss >> type >> x >> y >> z;
+
+                vec3 v{x, y, z};
+
+                loadedMesh.vertices.push_back(v);
+
+            }
+            if(line.size() > 1 && line[0] == 'f' && line[1] == ' '){
+
+                stringstream ss(line);
+
+                char type;
+                string s;
+                vector <int> v{};
+                
+                
+                ss >> type;
+
+                while (ss >> s) {
+                    try {
+                        int val = stoi(s.substr(0, s.find('/')));
+                        v.push_back(val);
+                    }
+                    catch (const std::invalid_argument&) {
+                        break;
+                    }
+                    catch (const std::out_of_range&) {
+                        break;
+                    }
+                }
+
+                if(v.size() < 3){
+                    continue;
+                }
+
+                   bool validFace = true;
+
+                for(int index : v){
+                    if(index < 1 || index > static_cast<int>(loadedMesh.vertices.size())){
+                        validFace = false;
+                        break;
+                    }
+                }
+
+                if(!validFace){
+                    continue;
+                }
+
+
+                for(size_t j = 0; j < v.size() - 2; ++j){
+                    triangle3D t{   loadedMesh.vertices[v[0] - 1],
+                                    loadedMesh.vertices[v[j + 1] -1],
+                                    loadedMesh.vertices[v[j+2] - 1]
+                                };
+                    loadedMesh.triangles.push_back(t);
+                }
+
+               
+
+
+            }
+        }
+    }
+
+    return loadedMesh;
+}
+
 // -----------------------------------------------------------------------------
 // Application entry point
 // -----------------------------------------------------------------------------
+
+void testOBJRead(const string& filename){
+    ifstream file(filename);
+
+    string line;
+
+    while(getline(file, line)){
+        cout << line << endl;
+    }
+}
 
 int main(int argc, char *argv[]){
 
     if (SDL_Init(SDL_INIT_VIDEO)){
 
-        SDL_Window *win = nullptr;
+        SDL_Window *win = nullptr; 
 
         int width = 800;
         int height = 600;
@@ -796,38 +967,9 @@ int main(int argc, char *argv[]){
 
                 if(texture){
 
-                    mesh cube;
+                    mesh cube = loadOBJ("src/model.obj");
 
-                    vec3 a{-1, -1, -1};
-                    vec3 b{ 1, -1, -1};
-                    vec3 c{ 1,  1, -1};
-                    vec3 d{-1,  1, -1};
-                    vec3 e{-1, -1,  1};
-                    vec3 f{ 1, -1,  1};
-                    vec3 g{ 1,  1,  1};
-                    vec3 h{-1,  1,  1};
-
-                    cube.vertices = {a, b, c, d, e, f, g, h};
-
-                    cube.triangles = {
-
-                        {a, d, c},
-                        {a, c, b},
-                        {a, e, h},
-                        {a, h, d},
-                        {a, b, f},
-                        {a, f, e},
-
-                        {g, c, d},
-                        {g, d, h},
-                        {g, f, b},
-                        {g, b, c},
-                        {g, h, e},
-                        {g, e, f}
-
-                    };
-
-                    float angle = 35.0f;
+                    float angle = 45.0f;
 
                     while(!stop){
 
@@ -964,9 +1106,9 @@ int main(int argc, char *argv[]){
                             float facing = normal.dot(toCamera);
 
                             if(facing > 0){
-                                drawLine(frameBuffer.data(), width, height, A, B, 0xFF0000FF);
-                                drawLine(frameBuffer.data(), width, height, B, C, 0xFF0000FF);
-                                drawLine(frameBuffer.data(), width, height, C, A, 0xFF0000FF);
+                                // drawLine(frameBuffer.data(), width, height, A, B, 0xFF0000FF);
+                                // drawLine(frameBuffer.data(), width, height, B, C, 0xFF0000FF);
+                                // drawLine(frameBuffer.data(), width, height, C, A, 0xFF0000FF);
 
                                 fillTriangle(
                                 frameBuffer.data(),
@@ -1007,13 +1149,13 @@ int main(int argc, char *argv[]){
         }
     }
 
+
+    //test on main
+
+
     SDL_Quit();
 
-    //main test section
-    
-    
- 
-   
+
 
     return 0;
 
