@@ -181,10 +181,20 @@ struct triangle3D{
     vec3 c;
 };
 
+struct triangleIndex{
+    int a;
+    int b;
+    int c;
+};
+
 struct mesh{
 
-    vector<triangle3D> triangles;
-    vector<vec3> vertices;
+    vector<triangle3D> triangles; //actual triangles for rendering
+    vector<vec3> vertices; //og ojb postions
+
+    vector<triangleIndex> triangleIndices;//triangle's origin vertex
+
+    vector<vec3> vertexNormals;//smooth normal for each og vertex
 
 };
 
@@ -549,7 +559,7 @@ float *minMax(const int& w, const int& h, const vec& a, const vec& b, const vec&
 
 }
 
-void fillTriangle(uint32_t* v,float* depthBuffer, int w,int h, const vec& a, const vec& b, const vec& c, uint32_t litColor, const float& aD, const float& bD, const float& cD){
+void fillTriangle(uint32_t* v,float* depthBuffer, int w,int h, const vec& a, const vec& b, const vec& c,  const float& aD, const float& bD, const float& cD, const vec3& nA, const vec3& nB, const vec3& nC, const vec3& lightDir){
 
     float* arr = minMax(w, h, a, b, c);
 
@@ -596,11 +606,29 @@ void fillTriangle(uint32_t* v,float* depthBuffer, int w,int h, const vec& a, con
 
             int index = x + y * w;
 
+            vec3 pixelNormal = (nA * val[1] + nB * val[2] + nC * val[0]).normalized();
+
+            float brightness = pixelNormal.dot(lightDir);
+
+            if(brightness < 0.0f){
+                brightness = 0.0f;
+            }
+
+            float ambient = 0.2f;
+            brightness = ambient + brightness * (1.0f - ambient);
+
+            uint8_t shade = static_cast<uint8_t>(brightness * 255.0f);
+
+            uint32_t pixelColor =
+                (static_cast<uint32_t>(shade) << 24) |
+                0x000000FF;
 
             if(insideTriangle(a, b, c, veccy) && depth < depthBuffer[index]){
                  depthBuffer[index] = depth;
-                putPixel(v, w, h, x, y, litColor);
+                putPixel(v, w, h, x, y, pixelColor);
             }
+
+            
         }
     }
 
@@ -758,91 +786,20 @@ mat4 perspective(float fovDegrees, float aspect, float nearPlane, float farPlane
     return P;
 }
 
-/*mesh loadOBJ(const string& filename){
-
-    ifstream file(filename);
-
-    string line;
-    mesh loadedMesh;
-
-    if(!file.is_open()){
-        cout << "Failed to open: " << filename << endl;
-    }
-    else{
-        while(getline(file, line)){
-            if(line.size() > 1 && line[0] == 'v' && line[1] == ' '){
-                stringstream ss(line);
-
-                char type;
-                float x, y, z;
-
-                ss >> type >> x >> y >> z;
-
-                vec3 v{x, y, z};
-
-                loadedMesh.vertices.push_back(v);
-
-            }
-              if(line.size() > 1 && line[0] == 'f' && line[1] == ' '){
-                stringstream ss(line);
-
-                char type;
-                string s1, s2, s3 , s4;
-                
-                ss >> type >> s1 >> s2 >> s3 >> s4;
-
-                if(s4 != ""){
-
-                    int x = stoi(s1.substr(0, s1.find('/')));
-                    int y = stoi(s2.substr(0, s2.find('/')));
-                    int z = stoi(s3.substr(0, s3.find('/')));
-                    int e = stoi(s4.substr(0, s4.find('/')));
-
-                    triangle3D t{loadedMesh.vertices[x-1],
-                                 loadedMesh.vertices[y-1],
-                                 loadedMesh.vertices[z-1]};
-
-                    triangle3D tt{loadedMesh.vertices[x-1],
-                                 loadedMesh.vertices[z-1],
-                                 loadedMesh.vertices[e-1]};
-
-                    loadedMesh.triangles.push_back(t);             
-                    loadedMesh.triangles.push_back(tt);             
-
-                }
-                else{
-
-                    int x = stoi(s1.substr(0, s1.find('/')));
-                    int y = stoi(s2.substr(0, s2.find('/')));
-                    int z = stoi(s3.substr(0, s3.find('/')));
-
-                    triangle3D t{loadedMesh.vertices[x-1],
-                                loadedMesh.vertices[y-1],
-                                loadedMesh.vertices[z-1]};
-
-                    loadedMesh.triangles.push_back(t);
-
-                }
-
-            }
-        }
-    }
-
-    return loadedMesh;
-}*/
-
 mesh loadOBJ(const string& filename){
 
     ifstream file(filename);
 
     string line;
     mesh loadedMesh;
+    int c = 0;
 
     if(!file.is_open()){
         cout << "Failed to open: " << filename << endl;
     }
     else{
         while(getline(file, line)){
+
             if(line.size() > 1 && line[0] == 'v' && line[1] == ' '){
                 stringstream ss(line);
 
@@ -854,8 +811,10 @@ mesh loadOBJ(const string& filename){
                 vec3 v{x, y, z};
 
                 loadedMesh.vertices.push_back(v);
+                loadedMesh.vertexNormals.push_back({0,0,0});
 
             }
+
             if(line.size() > 1 && line[0] == 'f' && line[1] == ' '){
 
                 stringstream ss(line);
@@ -897,21 +856,46 @@ mesh loadOBJ(const string& filename){
                     continue;
                 }
 
-
+                int a;
+                int b;
+                int c;
                 for(size_t j = 0; j < v.size() - 2; ++j){
-                    triangle3D t{   loadedMesh.vertices[v[0] - 1],
-                                    loadedMesh.vertices[v[j + 1] -1],
-                                    loadedMesh.vertices[v[j+2] - 1]
+
+                    a = v[0] - 1;
+                    b = v[j + 1] - 1;
+                    c = v[j + 2] - 1;
+                    
+                    triangle3D t{   loadedMesh.vertices[a],
+                                    loadedMesh.vertices[b],
+                                    loadedMesh.vertices[c]
                                 };
+
                     loadedMesh.triangles.push_back(t);
+
+                    triangleIndex tI{a, b, c};
+                    loadedMesh.triangleIndices.push_back(tI);
+
+                    vec3 AB = loadedMesh.vertices[b] - loadedMesh.vertices[a];
+                    vec3 AC = loadedMesh.vertices[c] - loadedMesh.vertices[a];
+
+                    vec3 n = AB.cross(AC);
+
+                    loadedMesh.vertexNormals[a] += n;
+                    loadedMesh.vertexNormals[b] += n;
+                    loadedMesh.vertexNormals[c] += n;
+
                 }
-
-               
-
 
             }
         }
     }
+
+    for(size_t i = 0; i < loadedMesh.vertexNormals.size(); ++i){
+
+        loadedMesh.vertexNormals[i] = loadedMesh.vertexNormals[i].normalized();
+
+    }
+
 
     return loadedMesh;
 }
@@ -967,7 +951,7 @@ int main(int argc, char *argv[]){
 
                 if(texture){
 
-                    mesh cube = loadOBJ("src/model.obj");
+                    mesh cube = loadOBJ("src/sphere_ultra_smooth.obj");
 
                     float angle = 45.0f;
 
@@ -1026,7 +1010,39 @@ int main(int argc, char *argv[]){
                         
                         vec3 lightDir{-1.0f, -1.0f, -1.0f};
 
-                        for(const triangle3D& tri: cube.triangles){
+                        lightDir = lightDir.normalized();
+
+                        for(size_t i = 0; i < cube.triangles.size(); ++i){
+
+                            const triangle3D& tri = cube.triangles[i];
+
+                            triangleIndex ids = cube.triangleIndices[i];
+
+                            vec3 normalA = cube.vertexNormals[ids.a];
+                            vec3 normalB = cube.vertexNormals[ids.b];
+                            vec3 normalC = cube.vertexNormals[ids.c];
+
+                           vec4 normalA4{
+                                            normalA.x,
+                                            normalA.y,
+                                            normalA.z,
+                                            0.0f
+                                        };
+
+                            vec4 normalB4{
+                                            normalB.x,
+                                            normalB.y,
+                                            normalB.z,
+                                            0.0f
+                                        };
+
+                                        vec4 normalC4{
+                                            normalC.x,
+                                            normalC.y,
+                                            normalC.z,
+                                            0.0f
+                                        };
+
                             vec4 A4{tri.a.x, tri.a.y, tri.a.z, 1.0f};
                             vec4 B4{tri.b.x, tri.b.y, tri.b.z, 1.0f};
                             vec4 C4{tri.c.x, tri.c.y, tri.c.z, 1.0f};
@@ -1038,6 +1054,36 @@ int main(int argc, char *argv[]){
                             vec4 Av = view.multiply(At);
                             vec4 Bv = view.multiply(Bt);
                             vec4 Cv = view.multiply(Ct);
+
+                            vec4 normalAt = model.multiply(normalA4);
+                            vec4 normalBt = model.multiply(normalB4);
+                            vec4 normalCt = model.multiply(normalC4);
+
+                            vec4 normalAv = view.multiply(normalAt);
+                            vec4 normalBv = view.multiply(normalBt);
+                            vec4 normalCv = view.multiply(normalCt);
+
+                            vec3 normalAView{
+                                normalAv.x,
+                                normalAv.y,
+                                normalAv.z
+                            };
+
+                            vec3 normalBView{
+                                normalBv.x,
+                                normalBv.y,
+                                normalBv.z
+                            };
+
+                            vec3 normalCView{
+                                normalCv.x,
+                                normalCv.y,
+                                normalCv.z
+                            };
+
+                            normalAView = normalAView.normalized();
+                            normalBView = normalBView.normalized();
+                            normalCView = normalCView.normalized();
 
                             vec4 Ap = projection.multiply(Av);
                             vec4 Bp = projection.multiply(Bv);
@@ -1079,9 +1125,6 @@ int main(int argc, char *argv[]){
 
                             vec3 unitNormal = normal.normalized();
 
-                            lightDir = lightDir.normalized();
-
-
                             float brightness = unitNormal.dot(lightDir);
 
                             if(brightness < 0.0f){
@@ -1118,10 +1161,13 @@ int main(int argc, char *argv[]){
                                 A,
                                 B,
                                 C,
-                                litColor,
                                 Ap.z,
                                 Bp.z,
-                                Cp.z
+                                Cp.z,
+                                normalAView,
+                                normalBView,
+                                normalCView,
+                                lightDir
                                 );
                             }
             
@@ -1136,7 +1182,7 @@ int main(int argc, char *argv[]){
                             );
                         SDL_RenderTexture(renderer, texture, nullptr, nullptr);
                         SDL_RenderPresent(renderer);
-                        angle += 0.5f;
+                        angle += 5.5f;
                     }
                     SDL_DestroyTexture(texture);
                 }
